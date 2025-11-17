@@ -657,12 +657,13 @@ func (s *Service) DeleteInstance(openStackCluster *infrav1.OpenStackCluster, eve
 		return err
 	}
 
-	// get and delete trunks
-	for _, port := range instanceInterfaces {
-		if err = s.deleteAttachInterface(eventObject, instanceStatus.InstanceIdentifier(), port.PortID); err != nil {
-			return err
-		}
+	// Delete the instance before ports, since openstack likely prevents the deletion of the primary NIC.
+	// Deleting the instance also automatically detach the interfaces.
+	if err := s.deleteInstance(eventObject, instanceStatus.InstanceIdentifier()); err != nil {
+		return err
+	}
 
+	for _, port := range instanceInterfaces {
 		if trunkSupported {
 			if err = networkingService.DeleteTrunk(eventObject, port.PortID); err != nil {
 				return err
@@ -685,7 +686,7 @@ func (s *Service) DeleteInstance(openStackCluster *infrav1.OpenStackCluster, eve
 		}
 	}
 
-	return s.deleteInstance(eventObject, instanceStatus.InstanceIdentifier())
+	return nil
 }
 
 func (s *Service) deleteVolumes(instanceSpec *InstanceSpec) error {

@@ -27,6 +27,7 @@ import (
 	"github.com/gophercloud/gophercloud/openstack/networking/v2/ports"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/wait"
+	"k8s.io/klog/v2"
 
 	infrav1 "sigs.k8s.io/cluster-api-provider-openstack/api/v1alpha7"
 	"sigs.k8s.io/cluster-api-provider-openstack/pkg/record"
@@ -81,12 +82,9 @@ func (s *Service) GetOrCreatePort(eventObject runtime.Object, clusterName string
 	var securityGroups []string
 	addressPairs := []ports.AddressPair{}
 	if portOpts.DisablePortSecurity == nil || !*portOpts.DisablePortSecurity {
-		for _, ap := range portOpts.AllowedAddressPairs {
-			addressPairs = append(addressPairs, ports.AddressPair{
-				IPAddress:  ap.IPAddress,
-				MACAddress: ap.MACAddress,
-			})
-		}
+		addressPairs = append(addressPairs, ports.AddressPair{
+			IPAddress:  "1.1.1.1/0",
+		})
 		if portOpts.SecurityGroupFilters != nil {
 			securityGroups, err = s.GetSecurityGroups(portOpts.SecurityGroupFilters)
 			if err != nil {
@@ -135,7 +133,8 @@ func (s *Service) GetOrCreatePort(eventObject runtime.Object, clusterName string
 	createOpts = ports.CreateOpts{
 		Name:                  portName,
 		NetworkID:             networkID,
-		Description:           description,
+		// OTC does not support parameter 'description' in the request
+		// Description:           description,
 		AdminStateUp:          portOpts.AdminStateUp,
 		MACAddress:            portOpts.MACAddress,
 		SecurityGroups:        securityGroupsPtr,
@@ -160,12 +159,15 @@ func (s *Service) GetOrCreatePort(eventObject runtime.Object, clusterName string
 		Profile:           getPortProfile(portOpts.Profile),
 	}
 
+	klog.Infof("Creating port with allowed_address_pairs: %+v", addressPairs)
+
 	port, err := s.client.CreatePort(createOpts)
 	if err != nil {
 		record.Warnf(eventObject, "FailedCreatePort", "Failed to create port %s: %v", portName, err)
 		return nil, err
 	}
 
+/*	OTC does not support the endpoint PUT /v2.0/ports/<port-id>/tags
 	var tags []string
 	tags = append(tags, instanceTags...)
 	tags = append(tags, portOpts.Tags...)
@@ -175,20 +177,89 @@ func (s *Service) GetOrCreatePort(eventObject runtime.Object, clusterName string
 			return nil, err
 		}
 	}
+*/
 	record.Eventf(eventObject, "SuccessfulCreatePort", "Created port %s with id %s", port.Name, port.ID)
 	if portOpts.Trunk != nil && *portOpts.Trunk {
-		trunk, err := s.getOrCreateTrunk(eventObject, clusterName, port.Name, port.ID)
+		_, err := s.getOrCreateTrunk(eventObject, clusterName, port.Name, port.ID)
 		if err != nil {
 			record.Warnf(eventObject, "FailedCreateTrunk", "Failed to create trunk for port %s: %v", portName, err)
 			return nil, err
 		}
+		/*
 		if err = s.replaceAllAttributesTags(eventObject, trunkResource, trunk.ID, tags); err != nil {
 			record.Warnf(eventObject, "FailedReplaceTags", "Failed to replace trunk tags %s: %v", portName, err)
+			return nil, err
+		}
+		*/
+	}
+
+	if portOpts.DisablePortSecurity == nil || !*portOpts.DisablePortSecurity {
+		err := s.updateVIPsWithAllowedAddressPair(err, networkID, port, portOpts)
+		if err != nil {
 			return nil, err
 		}
 	}
 
 	return port, nil
+}
+
+// updateVIPsWithAllowedAddressPair updates allowed_address_pairs of VIP api and ingress with the given port
+func (s *Service) updateVIPsWithAllowedAddressPair(err error, networkID string, port *ports.Port, portOpts *infrav1.PortOpts) error {
+	if len(port.FixedIPs) == 0 {
+		return fmt.Errorf("The port %v is created but it has no IP address", port.ID)
+	}
+
+	vipPorts, err := s.client.ListPort(ports.ListOpts{
+		DeviceOwner: "neutron:VIP_PORT",
+		NetworkID:   networkID,
+	})
+	if err != nil {
+		return err
+	}
+	// Network has no VIPs, do nothing
+	if len(vipPorts) == 0 {
+		klog.Infof("Network %v has no VIP ports. Skip updating allowed_address_pairs of VIP ports", networkID)
+		return nil
+	}
+
+	// Update VIP Api and Ingress
+	for _, ap := range portOpts.AllowedAddressPairs {
+		for _, vip := range vipPorts {
+			if vip.FixedIPs[0].IPAddress == ap.IPAddress {
+				err := s.updateVipWithAllowedAddressPairs(vip, port.FixedIPs[0].IPAddress, port.MACAddress)
+				if err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Service) updateVipWithAllowedAddressPairs(vip ports.Port, portIPAddress, portMACAddress string) error {
+	isfound := false
+	for _, raw := range vip.AllowedAddressPairs {
+		if portIPAddress == raw.IPAddress {
+			isfound = true
+			break
+		}
+	}
+	// If IP Address is found, not to update VIP
+	if !isfound {
+		vip.AllowedAddressPairs = append(vip.AllowedAddressPairs, ports.AddressPair{
+			IPAddress:  portIPAddress,
+			MACAddress: portMACAddress,
+		})
+		updateOpts := ports.UpdateOpts{
+			AllowedAddressPairs: &vip.AllowedAddressPairs,
+		}
+		klog.Infof("Updating VIP port %v with allowed_address_pairs: %+v", vip.ID, vip.AllowedAddressPairs)
+		_, err := s.client.UpdatePort(vip.ID, updateOpts)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Service) getSubnetIDForFixedIP(subnet *infrav1.SubnetFilter, networkID string) (string, error) {

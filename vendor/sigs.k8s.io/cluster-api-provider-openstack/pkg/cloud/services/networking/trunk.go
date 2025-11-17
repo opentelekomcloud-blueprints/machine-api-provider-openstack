@@ -38,7 +38,8 @@ const (
 func (s *Service) GetTrunkSupport() (bool, error) {
 	allExts, err := s.client.ListExtensions()
 	if err != nil {
-		return false, err
+		// OTC does not support /v2.0/extensions and trunk
+		return false, nil
 	}
 
 	for _, ext := range allExts {
