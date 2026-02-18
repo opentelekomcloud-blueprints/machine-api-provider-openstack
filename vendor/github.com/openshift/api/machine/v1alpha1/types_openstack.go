@@ -182,6 +182,8 @@ type NetworkParam struct {
 	Profile map[string]string `json:"profile,omitempty"`
 	// portSecurity optionally enables or disables security on ports managed by OpenStack
 	PortSecurity *bool `json:"portSecurity,omitempty"`
+	// SymmetricAllowedAddressPairs set to true to add the IP address of the VM's network port in the allowed address pairs of the VIP port for bidirectional security
+	SymmetricAllowedAddressPairs bool `json:"symmetricAllowedAddressPairs,omitempty"`
 }
 
 type Filter struct {

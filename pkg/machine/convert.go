@@ -89,13 +89,14 @@ func networkParamToCapov1PortOpts(net *machinev1alpha1.NetworkParam, apiVIPs, in
 			portTags := append(tags, subnet.PortTags...)
 
 			port := capov1.PortOpts{
-				Network:             &network,
-				Trunk:               trunk,
-				DisablePortSecurity: disablePortSecurity,
-				VNICType:            net.VNICType,
-				FixedIPs:            fixedIP,
-				Tags:                portTags,
-				Profile:             portProfileToCapov1BindingProfile(net.Profile),
+				Network:                      &network,
+				Trunk:                        trunk,
+				DisablePortSecurity:          disablePortSecurity,
+				VNICType:                     net.VNICType,
+				FixedIPs:                     fixedIP,
+				Tags:                         portTags,
+				Profile:                      portProfileToCapov1BindingProfile(net.Profile),
+				SymmetricAllowedAddressPairs: &net.SymmetricAllowedAddressPairs,
 			}
 
 			if len(addressPairs) > 0 {
@@ -131,14 +132,15 @@ func networkParamToCapov1PortOpts(net *machinev1alpha1.NetworkParam, apiVIPs, in
 		}
 
 		port := capov1.PortOpts{
-			Network:             &network,
-			AllowedAddressPairs: addressPairs,
-			Trunk:               trunk,
-			DisablePortSecurity: disablePortSecurity,
-			VNICType:            net.VNICType,
-			FixedIPs:            fixedIPs,
-			Tags:                tags,
-			Profile:             portProfileToCapov1BindingProfile(net.Profile),
+			Network:                      &network,
+			AllowedAddressPairs:          addressPairs,
+			Trunk:                        trunk,
+			DisablePortSecurity:          disablePortSecurity,
+			VNICType:                     net.VNICType,
+			FixedIPs:                     fixedIPs,
+			Tags:                         tags,
+			Profile:                      portProfileToCapov1BindingProfile(net.Profile),
+			SymmetricAllowedAddressPairs: &net.SymmetricAllowedAddressPairs,
 		}
 
 		if len(addressPairs) > 0 {
